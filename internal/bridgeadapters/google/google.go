@@ -381,7 +381,15 @@ func (r *run) Probe(ctx context.Context) (bridge.Liveness, error) {
 		return liveness, nil
 	} else {
 		select {
-		case _, ok := <-response:
+		case message, ok := <-response:
+			if message == phoneSilentResponse {
+				// Phones doze for longer than a probe waits. libgm's pinger
+				// owns this case: it re-pings, reconnects the listener if the
+				// silence lasts, and reports PhoneNotResponding. It pings too
+				// rarely (client.PingInterval) to have done so already, and
+				// reconnecting here would mark the web session active again.
+				return bridge.Liveness{AliveAt: time.Now(), Detail: "phone_unanswered"}, nil
+			}
 			if !ok {
 				return bridge.Liveness{}, bridge.OpError{
 					Class:       bridge.FailureTransient,

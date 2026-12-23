@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -357,6 +358,47 @@ func TestProbeWithoutProtocolActivityStillTimesOut(t *testing.T) {
 	defer cancel()
 	if _, probeErr := run.Probe(ctx); !errors.Is(probeErr, context.DeadlineExceeded) {
 		t.Fatalf("Probe error = %v, want deadline with no pinger or long-poll activity", probeErr)
+	}
+}
+
+// A dozing phone misses a probe long before libgm's pinger, at its 20-minute
+// interval, reports PhoneNotResponding. That must not cost a reconnect; any
+// other probe failure still must.
+func TestProbeUnansweredByPhoneKeepsGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantDetail string
+	}{
+		{"answered", nil, "notify_ditto_activity"},
+		{"phone silent", fmt.Errorf("%w in 1m0s", libgm.ErrPhoneNotResponding), "phone_unanswered"},
+		{"connection closed", libgm.ErrConnectionClosed, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := make(chan *libgm.IncomingRPCMessage, 1)
+			if message := probeResponse(nil, tc.err); message != nil {
+				response <- message
+			} else {
+				close(response)
+			}
+			a := newTestAdapter(t, newTestApp(t), &fakeTransport{probeResponse: response})
+			run, err := a.Start(context.Background(), bridge.StartRequest{
+				AccountID:  "google-primary",
+				Generation: 1,
+			}, nil)
+			if err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+			t.Cleanup(func() { stopRun(t, run) })
+
+			liveness, probeErr := run.Probe(context.Background())
+			if (probeErr != nil) != (tc.wantDetail == "") {
+				t.Fatalf("Probe error = %v, want detail %q", probeErr, tc.wantDetail)
+			}
+			if liveness.Detail != tc.wantDetail {
+				t.Fatalf("Probe detail = %q, want %q", liveness.Detail, tc.wantDetail)
+			}
+		})
 	}
 }
 

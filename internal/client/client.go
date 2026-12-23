@@ -41,8 +41,17 @@ var httpSettings = exhttp.ClientSettings{
 	IdleConnTimeout:       90 * time.Second,
 }
 
+// PingInterval is how often libgm sends the phone an unprompted ditto ping.
+// Each ping tells the phone a web client is in active use, and Google Messages
+// reportedly keeps its own notifications silent while one is. libgm's default
+// of one minute never lets the session go idle; 20 minutes is mautrix-gmessages'
+// own default.
+const PingInterval = 20 * time.Minute
+
 func newGMClient(authData *libgm.AuthData, pushKeys *libgm.PushKeys, logger zerolog.Logger) *libgm.Client {
-	return libgm.NewClient(authData, pushKeys, logger, httpSettings)
+	cli := libgm.NewClient(authData, pushKeys, logger, httpSettings)
+	cli.SetPingInterval(PingInterval)
+	return cli
 }
 
 func NewFromSession(sessionData *SessionData, logger zerolog.Logger) (*Client, error) {

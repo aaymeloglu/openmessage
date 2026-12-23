@@ -2,6 +2,7 @@ package google
 
 import (
 	"context"
+	"errors"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
@@ -36,18 +37,33 @@ func (c gmCompat) UploadMedia(data []byte, filename, mime string) (*gmproto.Medi
 // NotifyDittoActivity stands in for the fork's public phone ping, which
 // upstream keeps private. IsBugleDefault is a cheap request the phone itself
 // answers, so a reply is the same liveness evidence. The channel receives one
-// message on success and is closed without a value on failure.
+// message on success, phoneSilentResponse when Google took the request but the
+// phone never answered it, and is closed without a value on any other failure.
 func (c gmCompat) NotifyDittoActivity() (<-chan *libgm.IncomingRPCMessage, error) {
 	if c.Client == nil || !c.Client.IsConnected() {
 		return nil, libgm.ErrClientIsNil
 	}
 	ch := make(chan *libgm.IncomingRPCMessage, 1)
 	go func() {
-		if _, err := c.Client.IsBugleDefault(context.Background()); err != nil {
-			close(ch)
+		if response := probeResponse(c.Client.IsBugleDefault(context.Background())); response != nil {
+			ch <- response
 			return
 		}
-		ch <- &libgm.IncomingRPCMessage{}
+		close(ch)
 	}()
 	return ch, nil
+}
+
+// phoneSilentResponse marks a probe that timed out waiting for the phone.
+var phoneSilentResponse = &libgm.IncomingRPCMessage{}
+
+func probeResponse(_ *gmproto.IsBugleDefaultResponse, err error) *libgm.IncomingRPCMessage {
+	switch {
+	case err == nil:
+		return &libgm.IncomingRPCMessage{}
+	case errors.Is(err, libgm.ErrPhoneNotResponding):
+		return phoneSilentResponse
+	default:
+		return nil
+	}
 }
